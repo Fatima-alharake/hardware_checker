@@ -1,9 +1,9 @@
 """Neo4j-backed graph store implementation."""
 from __future__ import annotations
 
+from collections.abc import Generator
 from contextlib import contextmanager
 from typing import Any
-from collections.abc import Generator
 
 from .base import BaseGraphStore, GraphSnapshot
 

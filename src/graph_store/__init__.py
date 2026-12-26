@@ -16,7 +16,7 @@ def create_graph_store(
         return InMemoryGraphStore(), None
     try:
         return Neo4jGraphStore(uri=uri, user=user, password=password), None
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001
         return InMemoryGraphStore(), str(exc)
 
 
