@@ -1,40 +1,19 @@
 from __future__ import annotations
 
-from typing import Any
+from collections.abc import Callable
 
 import pytest
 
 from src.config import AppConfig
 from src.extractor import (
     ExtractedRequirement,
-    ExtractionResult,
-    RelationAnalysisResult,
     RequirementRelation,
     build_gemini_llm,
     ingest_document,
 )
 from src.graph_store import InMemoryGraphStore
 from src.parsers import ParsedDocument
-
-
-class _FakeStructuredLLM:
-    def __init__(self, schema: type, responses: dict[type, list[Any]]) -> None:
-        self._schema = schema
-        self._responses = responses
-
-    def invoke(self, prompt: str) -> Any:
-        queue = self._responses.get(self._schema, [])
-        if not queue:
-            return self._schema()
-        return queue.pop(0)
-
-
-class _FakeLLM:
-    def __init__(self, responses: dict[type, list[Any]]) -> None:
-        self._responses = {k: list(v) for k, v in responses.items()}
-
-    def with_structured_output(self, schema: type) -> _FakeStructuredLLM:
-        return _FakeStructuredLLM(schema, self._responses)
+from tests.conftest import FakeLLM
 
 
 def test_build_gemini_llm_requires_api_key() -> None:
@@ -43,40 +22,9 @@ def test_build_gemini_llm_requires_api_key() -> None:
         build_gemini_llm(cfg)
 
 
-def test_ingest_document_extracts_and_detects_conflict() -> None:
+def test_ingest_document_extracts_and_detects_conflict(bom_conflict_llm: FakeLLM) -> None:
     store = InMemoryGraphStore()
     store.merge_requirement("REQ-01", "Total BOM cost <= 180 EUR", metric="<= 180 EUR")
-
-    fake_llm = _FakeLLM(
-        {
-            ExtractionResult: [
-                ExtractionResult(
-                    requirements=[
-                        ExtractedRequirement(
-                            id="REQ-02",
-                            statement="Integrate 5G modem adding 65 EUR to 150 EUR base BOM",
-                            metric="215 EUR",
-                            subsystem="RF",
-                            stakeholder="Sarah",
-                            stakeholder_role="Client PM",
-                        )
-                    ]
-                )
-            ],
-            RelationAnalysisResult: [
-                RelationAnalysisResult(
-                    relations=[
-                        RequirementRelation(
-                            new_req_id="REQ-02",
-                            existing_req_id="REQ-01",
-                            relation="CONFLICTS_WITH",
-                            reason="215 EUR BOM exceeds 180 EUR budget.",
-                        )
-                    ]
-                )
-            ],
-        }
-    )
 
     doc = ParsedDocument(
         title="client_request.txt",
@@ -84,7 +32,7 @@ def test_ingest_document_extracts_and_detects_conflict() -> None:
         date="2026-10-12",
         content="Add 5G modem (+65 EUR on 150 EUR base).",
     )
-    summary = ingest_document(doc, store=store, llm=fake_llm)
+    summary = ingest_document(doc, store=store, llm=bom_conflict_llm)
 
     assert summary.requirements_added == ["REQ-02"]
     assert len(summary.conflicts_detected) == 1
@@ -100,46 +48,38 @@ def test_ingest_document_extracts_and_detects_conflict() -> None:
     assert ctx["sources"] == ["client_request.txt"]
 
 
-def test_ingest_document_handles_replacement_and_ignores_hallucinated_ids() -> None:
+def test_ingest_document_handles_replacement_and_ignores_hallucinated_ids(
+    make_fake_llm: Callable[..., FakeLLM],
+) -> None:
     store = InMemoryGraphStore()
     store.merge_requirement("REQ-01", "Battery life >= 8 hours", metric=">= 8h")
 
-    fake_llm = _FakeLLM(
-        {
-            ExtractionResult: [
-                ExtractionResult(
-                    requirements=[
-                        ExtractedRequirement(
-                            id="REQ-02",
-                            statement="Update battery life target to >= 12 hours",
-                            metric=">= 12h",
-                            subsystem="Power",
-                            stakeholder="Marcus",
-                            stakeholder_role="Power Lead",
-                        )
-                    ]
-                )
-            ],
-            RelationAnalysisResult: [
-                RelationAnalysisResult(
-                    relations=[
-                        RequirementRelation(
-                            new_req_id="REQ-02",
-                            existing_req_id="REQ-01",
-                            relation="REPLACES",
-                            reason="Spec v2 increases battery target from 8h to 12h.",
-                        ),
-                        # Should be ignored because REQ-999 does not exist
-                        RequirementRelation(
-                            new_req_id="REQ-02",
-                            existing_req_id="REQ-999",
-                            relation="CONFLICTS_WITH",
-                            reason="Hallucinated ID",
-                        ),
-                    ]
-                )
-            ],
-        }
+    fake_llm = make_fake_llm(
+        requirements=[
+            ExtractedRequirement(
+                id="REQ-02",
+                statement="Update battery life target to >= 12 hours",
+                metric=">= 12h",
+                subsystem="Power",
+                stakeholder="Marcus",
+                stakeholder_role="Power Lead",
+            )
+        ],
+        relations=[
+            RequirementRelation(
+                new_req_id="REQ-02",
+                existing_req_id="REQ-01",
+                relation="REPLACES",
+                reason="Spec v2 increases battery target from 8h to 12h.",
+            ),
+            # Should be ignored because REQ-999 does not exist
+            RequirementRelation(
+                new_req_id="REQ-02",
+                existing_req_id="REQ-999",
+                relation="CONFLICTS_WITH",
+                reason="Hallucinated ID",
+            ),
+        ],
     )
 
     doc = ParsedDocument(
