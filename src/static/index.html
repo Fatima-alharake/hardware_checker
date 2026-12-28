@@ -1,0 +1,290 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Hardware_Checker</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          colors: {
+            sage: '#727E6A', blush: '#CFB4A3', rosewood: '#AA6A6A',
+            plum: '#793C5B', eggplant: '#38303B', alabaster: '#F7F4F1',
+          },
+        },
+      },
+    };
+  </script>
+  <link rel="stylesheet" href="/static/styles.css" />
+  <script src="https://unpkg.com/vis-network/standalone/umd/vis-network.min.js"></script>
+  <script src="/static/api.js"></script>
+  <script src="/static/graph.js"></script>
+  <script src="/static/app.js"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.x.x/dist/cdn.min.js"></script>
+</head>
+<body class="bg-alabaster text-eggplant min-h-screen flex flex-col font-sans antialiased" x-data="workbench()" x-init="init()">
+
+  <!-- TOP BAR -->
+  <header class="flex flex-wrap items-center justify-between gap-3 px-6 pt-4 pb-3">
+    <div class="flex items-center gap-2.5 select-none">
+      <div class="w-8 h-8 rounded-lg bg-eggplant text-white grid place-items-center text-base shadow-sm">🛡️</div>
+      <span class="text-[17px] font-bold tracking-tight">Hardware_Checker</span>
+    </div>
+
+    <div class="flex flex-wrap items-center gap-2.5">
+      <div class="hidden md:flex items-center gap-3 h-10 px-4 rounded-full bg-white border border-blush text-xs font-medium text-eggplant/75 shadow-sm">
+        <span><b class="text-eggplant" x-text="summary.active_requirements"></b> Active Reqs</span>
+        <span class="text-blush">·</span>
+        <span><b class="text-eggplant" x-text="summary.sources"></b> Docs</span>
+        <span class="text-blush">·</span>
+        <span><b class="text-eggplant" x-text="summary.stakeholders"></b> Stakeholders</span>
+      </div>
+
+      <div class="flex items-center gap-2.5 h-10 px-4 rounded-full bg-white border border-blush text-xs font-semibold shadow-sm whitespace-nowrap">
+        <span class="inline-flex items-center gap-1.5" :title="health.fallback_error ? ('Fallback: ' + health.fallback_error) : ('Backend: ' + health.backend)">
+          <span class="w-2 h-2 rounded-full" :class="health.backend === 'neo4j' ? 'bg-sage' : 'bg-blush'"></span>
+          <span x-text="health.backend === 'neo4j' ? 'Neo4j' : (health.backend ? 'In-Memory' : 'Connecting…')"></span>
+        </span>
+        <span class="text-blush font-normal">|</span>
+        <span class="inline-flex items-center gap-1.5" :title="health.gemini_configured ? ('Model: ' + health.gemini_model) : 'GEMINI_API_KEY not configured'">
+          <span class="w-2 h-2 rounded-full" :class="health.gemini_configured ? 'bg-plum' : 'bg-rosewood'"></span>
+          <span x-text="health.gemini_configured ? 'Gemini Ready' : 'No API Key'"></span>
+        </span>
+        <span class="text-blush font-normal">|</span>
+        <span class="inline-flex items-center gap-1.5" :class="summary.conflicts ? 'text-rosewood' : 'text-sage'">
+          <span class="w-2 h-2 rounded-full" :class="summary.conflicts ? 'bg-rosewood' : 'bg-sage'"></span>
+          <span x-text="summary.conflicts + (summary.conflicts === 1 ? ' Conflict' : ' Conflicts')"></span>
+        </span>
+      </div>
+    </div>
+  </header>
+
+  <!-- STATUS BANNER -->
+  <div x-cloak x-show="banner.text" x-transition class="px-6 pb-3">
+    <div class="flex items-center justify-between gap-3 px-4 py-2.5 rounded-xl border text-xs font-medium shadow-sm"
+      :class="{
+        'bg-sage/12 border-sage/40 text-eggplant': banner.type === 'success',
+        'bg-rosewood/12 border-rosewood/45 text-rosewood': banner.type === 'error',
+        'bg-white border-blush text-eggplant': banner.type === 'info'
+      }">
+      <span x-text="banner.text"></span>
+      <button @click="banner.text = ''" class="text-eggplant/60 hover:text-eggplant cursor-pointer px-1">✕</button>
+    </div>
+  </div>
+
+  <!-- 2-PANE WORKSPACE -->
+  <main class="flex-1 grid grid-cols-1 md:grid-cols-[minmax(0,1.62fr)_minmax(0,1.05fr)] gap-5 px-6 pb-6">
+
+    <!-- LEFT PANE: GRAPH -->
+    <section class="min-w-0 relative bg-white dot-grid border border-blush rounded-2xl h-[680px] overflow-hidden shadow-sm">
+      <div class="absolute top-3.5 left-3.5 z-10 flex flex-wrap gap-1.5">
+        <button @click="fitGraph()" class="px-3 py-1.5 rounded-full bg-plum text-white text-xs font-semibold shadow-sm hover:bg-plum/90 cursor-pointer">Overview</button>
+        <button @click="zoom(1.25)" class="btn-pill">Zoom +</button>
+        <button @click="zoom(0.8)"  class="btn-pill">Zoom −</button>
+        <button @click="toggleSubsystems()" x-text="showSubsystems ? 'Hide Subsystems' : 'Show Subsystems'" class="btn-pill"></button>
+        <button @click="refreshAll()" :disabled="loadingGraph" x-text="loadingGraph ? 'Loading…' : 'Refresh'" class="btn-pill"></button>
+      </div>
+
+      <div x-cloak x-show="!loadingGraph && rawNodes.length === 0" class="absolute inset-0 z-10 flex items-center justify-center pointer-events-none">
+        <div class="bg-white/95 backdrop-blur border border-blush rounded-2xl px-6 py-5 text-center max-w-sm shadow-sm">
+          <div class="text-2xl mb-1.5">📄</div>
+          <div class="text-sm font-bold mb-1">Knowledge graph is empty</div>
+          <p class="text-xs text-eggplant/65">Upload a specification (PDF, DOCX, XLSX, CSV, XML, or TXT) in the <b>Documents</b> tab to extract requirements and detect conflicts.</p>
+        </div>
+      </div>
+
+      <div id="graphCanvas" class="w-full h-full"></div>
+
+      <!-- Legend -->
+      <div class="absolute bottom-3.5 left-3.5 z-10 flex flex-wrap items-center gap-3.5 px-3.5 py-1.5 rounded-full bg-white/95 backdrop-blur border border-blush text-[11.5px] font-medium shadow-sm pointer-events-none">
+        <template x-for="item in legend" :key="item.label">
+          <span class="inline-flex items-center gap-1.5">
+            <span class="w-2.5 h-2.5 rounded-full" :class="item.dot"></span>
+            <span x-text="item.label"></span>
+          </span>
+        </template>
+      </div>
+
+      <!-- Click-to-Inspect Drawer -->
+      <aside x-cloak x-show="selectedNode" x-transition class="absolute bottom-3.5 right-3.5 z-20 w-[340px] max-w-[calc(100%-1.75rem)] max-h-[340px] overflow-y-auto bg-white border border-blush rounded-xl p-3.5 shadow-xl text-[12.5px]">
+        <template x-if="selectedNode">
+          <div>
+            <div class="flex items-start justify-between gap-2 mb-1.5">
+              <div>
+                <span class="inline-block px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider mb-1" :class="badgeClass(selectedNode)" x-text="nodeTag(selectedNode)"></span>
+                <div class="text-[15px] font-bold break-words" x-text="nodeDisplayName(selectedNode)"></div>
+              </div>
+              <button @click="selectedNode=null" class="w-6 h-6 shrink-0 rounded-full bg-alabaster border border-blush/60 text-xs hover:bg-blush/30 cursor-pointer">✕</button>
+            </div>
+
+            <p class="text-eggplant/75 mb-2" x-text="nodeDescription(selectedNode)"></p>
+
+            <template x-if="selectedNode.label === 'Requirement' && selectedNode.metric">
+              <div class="mb-2">
+                <span class="inline-block px-2 py-0.5 rounded-md bg-plum/10 border border-plum/25 text-plum text-[11px] font-semibold" x-text="'Metric: ' + selectedNode.metric"></span>
+              </div>
+            </template>
+
+            <div class="flex flex-wrap gap-1.5 mb-2.5" x-show="relatedNodes(selectedNode.key).length > 0">
+              <template x-for="rel in relatedNodes(selectedNode.key)" :key="rel.key + rel.type">
+                <button @click="focusNode(rel.key)" class="px-2 py-0.5 rounded-md text-[11px] font-semibold border cursor-pointer transition"
+                  :class="rel.type === 'CONFLICTS_WITH'
+                    ? 'bg-rosewood/15 border-rosewood/40 text-rosewood hover:bg-rosewood hover:text-white'
+                    : (rel.type === 'REPLACES' ? 'bg-plum/10 border-plum/30 text-plum hover:bg-plum hover:text-white' : 'bg-blush/20 border-blush text-eggplant hover:border-plum hover:text-plum')">
+                  <span x-text="(rel.type === 'CONFLICTS_WITH' ? '⚡ ' : (rel.type === 'REPLACES' ? '↻ ' : '')) + rel.label"></span>
+                </button>
+              </template>
+            </div>
+
+            <template x-if="nodeSnippet(selectedNode)">
+              <pre class="bg-alabaster border border-blush/60 rounded-lg p-2.5 text-[11px] font-mono whitespace-pre-wrap max-h-28 overflow-y-auto mb-2.5" x-text="nodeSnippet(selectedNode)"></pre>
+            </template>
+
+            <template x-if="selectedNode.label === 'Requirement'">
+              <button @click="deleteRequirement(selectedNode.id)" :disabled="busyAction"
+                class="w-full h-8 rounded-full border border-rosewood/45 bg-rosewood/10 text-rosewood hover:bg-rosewood hover:text-white text-xs font-semibold transition cursor-pointer disabled:opacity-50">
+                Delete Requirement
+              </button>
+            </template>
+          </div>
+        </template>
+      </aside>
+    </section>
+
+    <!-- RIGHT PANE: TABS -->
+    <section class="min-w-0 bg-white border border-blush rounded-2xl h-[680px] flex flex-col overflow-hidden shadow-sm">
+      <nav class="flex gap-1 px-3.5 pt-2.5 bg-alabaster/70 border-b border-blush/60">
+        <template x-for="t in tabs" :key="t.id">
+          <button @click="tab = t.id" class="px-3.5 py-2.5 text-[13px] font-semibold border-b-2 transition flex items-center gap-1.5 cursor-pointer"
+            :class="tab === t.id ? 'border-plum text-plum' : 'border-transparent text-eggplant/65 hover:text-eggplant'">
+            <span x-text="t.label"></span>
+            <span class="px-1.5 py-0.5 rounded-full text-[11px]" :class="t.cls" x-text="t.count"></span>
+          </button>
+        </template>
+      </nav>
+
+      <!-- TAB 1: DOCUMENTS -->
+      <div x-show="tab==='docs'" class="flex-1 flex flex-col gap-3 p-4 overflow-y-auto">
+        <div @click="$refs.fileInput.click()" @dragover.prevent="dragging = true" @dragleave.prevent="dragging = false"
+          @drop.prevent="dragging = false; handleFiles($event.dataTransfer.files)"
+          class="border-2 border-dashed rounded-xl p-5 text-center text-xs transition cursor-pointer"
+          :class="dragging ? 'border-plum bg-plum/10' : 'border-blush bg-blush/10 hover:bg-blush/20 hover:border-plum'">
+          <input x-ref="fileInput" type="file" multiple accept=".pdf,.docx,.xlsx,.csv,.xml,.txt" class="hidden"
+            @change="handleFiles($event.target.files); $event.target.value = ''" />
+          <template x-if="!uploading">
+            <div>
+              <div class="font-bold text-[13px] mb-1">Upload Engineering Documents</div>
+              <div class="text-eggplant/70">Drag &amp; drop or click to browse (PDF, DOCX, XLSX, CSV, XML, TXT)</div>
+            </div>
+          </template>
+          <template x-if="uploading">
+            <div class="flex flex-col items-center gap-1.5 py-1">
+              <div class="w-5 h-5 border-2 border-plum border-t-transparent rounded-full animate-spin"></div>
+              <div class="font-semibold text-plum" x-text="uploadStatus"></div>
+            </div>
+          </template>
+        </div>
+
+        <template x-if="lastIngestion">
+          <div class="bg-alabaster border border-blush/80 rounded-xl p-3 text-xs space-y-1">
+            <div class="flex items-center justify-between">
+              <span class="font-bold" x-text="'Ingested: ' + lastIngestion.source_title"></span>
+              <button @click="lastIngestion = null" class="text-eggplant/50 hover:text-eggplant cursor-pointer">✕</button>
+            </div>
+            <div class="flex flex-wrap gap-2 pt-0.5">
+              <span class="px-2 py-0.5 rounded-full bg-plum/12 text-plum font-semibold" x-text="lastIngestion.requirements_added.length + ' req(s) added'"></span>
+              <span class="px-2 py-0.5 rounded-full font-semibold"
+                :class="lastIngestion.conflicts_detected.length ? 'bg-rosewood/15 text-rosewood' : 'bg-sage/15 text-sage'"
+                x-text="lastIngestion.conflicts_detected.length + ' conflict(s)'"></span>
+              <span class="px-2 py-0.5 rounded-full bg-blush/30 text-eggplant font-semibold" x-text="lastIngestion.replacements_detected.length + ' replacement(s)'"></span>
+            </div>
+          </div>
+        </template>
+
+        <hr class="border-blush/50" />
+
+        <div class="flex-1 flex flex-col gap-2 min-h-0">
+          <label class="text-xs font-bold">Ingested documents</label>
+          <template x-if="sources.length === 0">
+            <div class="flex-1 flex items-center justify-center text-xs text-eggplant/55 bg-alabaster/70 border border-blush/50 rounded-lg p-4 text-center">No documents ingested yet.</div>
+          </template>
+          <template x-if="sources.length > 0">
+            <div class="flex-1 flex flex-col gap-2 min-h-0">
+              <select x-model="selectedDocTitle" class="h-9 px-3 rounded-lg border border-blush bg-white text-[13px] focus:outline-none focus:border-plum focus:ring-2 focus:ring-plum/20">
+                <template x-for="src in sources" :key="src.title"><option :value="src.title" x-text="src.title"></option></template>
+              </select>
+              <div class="text-[11.5px] text-eggplant/60" x-text="selectedDoc ? ((selectedDoc.type || 'DOC') + ' · ' + (selectedDoc.date || 'No date')) : ''"></div>
+              <pre class="bg-alabaster border border-blush/60 rounded-lg p-3 text-[11px] font-mono whitespace-pre-wrap flex-1 overflow-y-auto" x-text="selectedDoc?.content || '(No text content stored)'"></pre>
+            </div>
+          </template>
+        </div>
+
+        <button @click="clearGraph()" :disabled="busyAction || rawNodes.length === 0"
+          class="w-full h-9 rounded-full border border-blush text-xs font-semibold hover:border-rosewood hover:text-rosewood transition cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed">
+          Clear Graph &amp; Reset
+        </button>
+      </div>
+
+      <!-- TAB 2: CONFLICTS -->
+      <div x-cloak x-show="tab==='conflicts'" class="flex-1 flex flex-col gap-3 p-4 overflow-y-auto">
+        <template x-if="conflicts.length === 0">
+          <div class="flex-1 flex flex-col items-center justify-center text-center text-xs text-eggplant/60 p-6">
+            <div class="w-10 h-10 rounded-full bg-sage/15 text-sage grid place-items-center text-lg mb-2">✓</div>
+            <div class="font-bold text-eggplant text-sm mb-0.5">No active conflicts</div>
+            <p>All active requirements are currently consistent.</p>
+          </div>
+        </template>
+
+        <template x-for="c in conflicts" :key="c.req_a + '::' + c.req_b">
+          <div class="rounded-xl border border-blush border-l-4 border-l-rosewood bg-white p-3.5 space-y-2.5">
+            <div class="flex items-center justify-between gap-2">
+              <div class="flex items-center gap-1.5 font-bold text-[13.5px]">
+                <button @click="focusNode('Requirement:' + c.req_a)" class="hover:text-plum underline decoration-blush cursor-pointer" x-text="c.req_a"></button>
+                <span class="text-rosewood">↔</span>
+                <button @click="focusNode('Requirement:' + c.req_b)" class="hover:text-plum underline decoration-blush cursor-pointer" x-text="c.req_b"></button>
+              </div>
+              <span class="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-rosewood/15 text-rosewood">Conflict</span>
+            </div>
+            <p class="text-[12.5px] text-eggplant/85 font-medium" x-text="c.reason || 'Conflicting requirements detected.'"></p>
+            <div class="bg-alabaster border border-blush/50 rounded-lg p-2.5 text-[11.5px] space-y-1 text-eggplant/75">
+              <div><b class="text-eggplant" x-text="c.req_a + ':'"></b> <span x-text="c.statement_a"></span></div>
+              <div><b class="text-eggplant" x-text="c.req_b + ':'"></b> <span x-text="c.statement_b"></span></div>
+            </div>
+            <button @click="resolveConflict(c.req_a, c.req_b)" :disabled="busyAction"
+              class="w-full h-8 rounded-full text-xs font-semibold border bg-sage/15 border-sage/45 text-sage hover:bg-sage hover:text-white transition cursor-pointer disabled:opacity-50">
+              Mark Resolved
+            </button>
+          </div>
+        </template>
+      </div>
+
+      <!-- TAB 3: REQUIREMENTS -->
+      <div x-cloak x-show="tab==='requirements'" class="flex-1 flex flex-col gap-2.5 p-4 overflow-y-auto">
+        <template x-if="requirements.length === 0">
+          <div class="flex-1 flex flex-col items-center justify-center text-center text-xs text-eggplant/60 p-6">
+            <div class="font-bold text-eggplant text-sm mb-0.5">No requirements yet</div>
+            <p>Upload a document in the Documents tab to extract requirements.</p>
+          </div>
+        </template>
+
+        <template x-for="req in requirements" :key="req.key">
+          <div class="rounded-xl border border-blush bg-white p-3 space-y-1.5 hover:border-plum/60 transition">
+            <div class="flex items-center justify-between gap-2">
+              <button @click="focusNode(req.key)" class="font-bold text-[13px] hover:text-plum cursor-pointer" x-text="req.id"></button>
+              <div class="flex items-center gap-1.5">
+                <span class="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider" :class="badgeClass(req)" x-text="req.status || 'Active'"></span>
+                <button @click="deleteRequirement(req.id)" :disabled="busyAction"
+                  class="px-2 py-0.5 rounded-full text-[10px] font-semibold border border-blush text-eggplant/70 hover:border-rosewood hover:text-rosewood cursor-pointer disabled:opacity-50">Delete</button>
+              </div>
+            </div>
+            <p class="text-[12px] text-eggplant/80 leading-snug" x-text="req.statement"></p>
+            <template x-if="req.metric"><div class="text-[11px] font-medium text-plum" x-text="'Metric: ' + req.metric"></div></template>
+          </div>
+        </template>
+      </div>
+    </section>
+  </main>
+</body>
+</html>

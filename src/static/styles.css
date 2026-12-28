@@ -1,0 +1,19 @@
+[x-cloak] { display: none !important; }
+
+.dot-grid {
+  background-image: radial-gradient(rgba(207, 180, 163, 0.6) 1.1px, transparent 1.1px);
+  background-size: 20px 20px;
+}
+
+.btn-pill {
+  padding: 0.375rem 0.75rem;
+  border-radius: 9999px;
+  background: rgba(255, 255, 255, 0.95);
+  border: 1px solid #CFB4A3;
+  font-size: 0.75rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color 0.15s, color 0.15s;
+}
+.btn-pill:hover { border-color: #793C5B; color: #793C5B; }
+.btn-pill:disabled { opacity: 0.5; cursor: not-allowed; }

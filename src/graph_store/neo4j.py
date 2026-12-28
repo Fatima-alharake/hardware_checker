@@ -1,6 +1,7 @@
 """Neo4j-backed graph store implementation."""
 from __future__ import annotations
 
+import os
 from collections.abc import Generator
 from contextlib import contextmanager
 from typing import Any
@@ -14,6 +15,13 @@ class Neo4jGraphStore(BaseGraphStore):
 
     def __init__(self, uri: str, user: str, password: str) -> None:
         from neo4j import GraphDatabase
+
+        try:
+            import certifi
+
+            os.environ.setdefault("SSL_CERT_FILE", certifi.where())
+        except ImportError:
+            pass
 
         self._driver = GraphDatabase.driver(uri, auth=(user, password), connection_timeout=5.0)
         self._driver.verify_connectivity()

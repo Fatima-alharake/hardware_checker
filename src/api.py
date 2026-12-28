@@ -4,15 +4,20 @@ from __future__ import annotations
 
 from contextlib import asynccontextmanager
 from dataclasses import asdict
+from pathlib import Path
 from typing import Annotated, Any
 
 from fastapi import FastAPI, File, HTTPException, UploadFile
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from src.config import AppConfig
 from src.extractor import build_gemini_llm, ingest_document
 from src.graph_store import BaseGraphStore, create_graph_store
 from src.parsers import parse_bytes
+
+STATIC_DIR = Path(__file__).resolve().parent / "static"
 
 
 class ResolveConflictRequest(BaseModel):
@@ -60,6 +65,11 @@ def create_app(
             state["store"].close()
 
     app = FastAPI(title="Hardware_Checker API", lifespan=lifespan)
+    app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
+
+    @app.get("/", include_in_schema=False)
+    def serve_ui() -> FileResponse:
+        return FileResponse(STATIC_DIR / "index.html")
 
     @app.get("/api/health")
     def health() -> dict[str, Any]:

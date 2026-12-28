@@ -8,6 +8,20 @@ from src.graph_store import InMemoryGraphStore
 from tests.conftest import FakeLLM
 
 
+def test_root_serves_html_ui() -> None:
+    store = InMemoryGraphStore()
+    client = TestClient(create_app(config=AppConfig(gemini_api_key=""), store=store))
+    res = client.get("/")
+    assert res.status_code == 200
+    assert "text/html" in res.headers["content-type"]
+    assert "Hardware_Checker" in res.text
+    assert "/static/app.js" in res.text
+
+    for asset in ("/static/styles.css", "/static/api.js", "/static/graph.js", "/static/app.js"):
+        asset_res = client.get(asset)
+        assert asset_res.status_code == 200
+
+
 def test_health_reports_backend_and_gemini_flag() -> None:
     store = InMemoryGraphStore()
     app_no_key = create_app(config=AppConfig(gemini_api_key=""), store=store)
