@@ -8,8 +8,8 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
-from src.config import AppConfig
 from src.graph_store import BaseGraphStore
+from src.llm import build_gemini_llm
 from src.parsers import ParsedDocument
 
 
@@ -57,18 +57,19 @@ class IngestionSummary:
     replacements_detected: list[dict[str, str]] = field(default_factory=list)
 
 
-def build_gemini_llm(config: AppConfig) -> Any:
-    """Instantiate the Gemini chat model from AppConfig."""
-    if not config.gemini_api_key:
-        raise ValueError("GEMINI_API_KEY is required for requirement extraction and conflict detection.")
-
-    from langchain_google_genai import ChatGoogleGenerativeAI
-
-    return ChatGoogleGenerativeAI(
-        model=config.gemini_model,
-        google_api_key=config.gemini_api_key,
-        temperature=0,
-    )
+__all__ = [
+    "ExtractedRequirement",
+    "ExtractionResult",
+    "IngestionSummary",
+    "RelationAnalysisResult",
+    "RequirementRelation",
+    "analyze_relations",
+    "apply_relations",
+    "build_gemini_llm",
+    "extract_requirements",
+    "ingest_document",
+    "next_req_id",
+]
 
 
 def _chunk_text(text: str, max_chars: int = 12000) -> list[str]:
@@ -96,7 +97,7 @@ def _chunk_text(text: str, max_chars: int = 12000) -> list[str]:
     return chunks
 
 
-def _next_req_id(used_ids: set[str]) -> str:
+def next_req_id(used_ids: set[str]) -> str:
     idx = 1
     while f"REQ-{idx:02d}" in used_ids:
         idx += 1
@@ -163,7 +164,7 @@ def extract_requirements(
             continue
         req_id = item.id.strip()
         if not req_id or req_id in seen_in_doc or req_id in used_ids:
-            req_id = _next_req_id(used_ids | seen_in_doc)
+            req_id = next_req_id(used_ids | seen_in_doc)
         seen_in_doc.add(req_id)
         cleaned.append(
             item.model_copy(
@@ -221,6 +222,43 @@ def analyze_relations(
     return result.relations
 
 
+def apply_relations(
+    new_reqs: list[ExtractedRequirement],
+    existing_active: list[dict[str, Any]],
+    store: BaseGraphStore,
+    llm: Any,
+    doc_date: str = "",
+) -> tuple[list[dict[str, str]], list[dict[str, str]]]:
+    """Analyze and persist REPLACES and CONFLICTS_WITH edges. Returns (conflicts, replacements)."""
+    relations = analyze_relations(new_reqs, existing_active, llm=llm, doc_date=doc_date)
+    valid_ids = {r["id"] for r in existing_active} | {r.id for r in new_reqs}
+    replaced_ids: set[str] = set()
+    conflicts: list[dict[str, str]] = []
+    replacements: list[dict[str, str]] = []
+
+    # Apply replacements first so newly-retired requirements don't get marked as active conflicts
+    for rel in relations:
+        if rel.relation != "REPLACES" or rel.new_req_id == rel.existing_req_id:
+            continue
+        if rel.new_req_id not in valid_ids or rel.existing_req_id not in valid_ids:
+            continue
+        store.link_replaces(rel.new_req_id, rel.existing_req_id, reason=rel.reason)
+        replaced_ids.add(rel.existing_req_id)
+        replacements.append({"new": rel.new_req_id, "old": rel.existing_req_id, "reason": rel.reason})
+
+    for rel in relations:
+        if rel.relation != "CONFLICTS_WITH" or rel.new_req_id == rel.existing_req_id:
+            continue
+        if rel.new_req_id not in valid_ids or rel.existing_req_id not in valid_ids:
+            continue
+        if rel.new_req_id in replaced_ids or rel.existing_req_id in replaced_ids:
+            continue
+        store.link_conflicts_with(rel.new_req_id, rel.existing_req_id, reason=rel.reason)
+        conflicts.append({"req_a": rel.new_req_id, "req_b": rel.existing_req_id, "reason": rel.reason})
+
+    return conflicts, replacements
+
+
 def ingest_document(
     doc: ParsedDocument,
     store: BaseGraphStore,
@@ -244,36 +282,14 @@ def ingest_document(
             store.link_extracted_from(item.id, doc.title)
             summary.requirements_added.append(item.id)
 
-        relations = analyze_relations(extracted, existing_active, llm=llm, doc_date=doc.date)
-        valid_ids = {r["id"] for r in existing_active} | set(summary.requirements_added)
-        replaced_ids: set[str] = set()
-
-        # Apply replacements first so newly-retired requirements don't get marked as active conflicts
-        for rel in relations:
-            if rel.relation != "REPLACES":
-                continue
-            if rel.new_req_id == rel.existing_req_id:
-                continue
-            if rel.new_req_id not in valid_ids or rel.existing_req_id not in valid_ids:
-                continue
-            store.link_replaces(rel.new_req_id, rel.existing_req_id, reason=rel.reason)
-            replaced_ids.add(rel.existing_req_id)
-            summary.replacements_detected.append(
-                {"new": rel.new_req_id, "old": rel.existing_req_id, "reason": rel.reason}
-            )
-
-        for rel in relations:
-            if rel.relation != "CONFLICTS_WITH":
-                continue
-            if rel.new_req_id == rel.existing_req_id:
-                continue
-            if rel.new_req_id not in valid_ids or rel.existing_req_id not in valid_ids:
-                continue
-            if rel.new_req_id in replaced_ids or rel.existing_req_id in replaced_ids:
-                continue
-            store.link_conflicts_with(rel.new_req_id, rel.existing_req_id, reason=rel.reason)
-            summary.conflicts_detected.append(
-                {"req_a": rel.new_req_id, "req_b": rel.existing_req_id, "reason": rel.reason}
-            )
+        conflicts, replacements = apply_relations(
+            extracted,
+            existing_active,
+            store=store,
+            llm=llm,
+            doc_date=doc.date,
+        )
+        summary.conflicts_detected.extend(conflicts)
+        summary.replacements_detected.extend(replacements)
 
     return summary
