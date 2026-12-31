@@ -4,6 +4,8 @@ from collections.abc import Callable
 from typing import Any
 
 import pytest
+from langchain_core.messages import AIMessage
+from langchain_core.runnables import RunnableLambda
 
 from src.extractor import (
     ExtractedRequirement,
@@ -26,11 +28,22 @@ class FakeStructuredLLM:
 
 
 class FakeLLM:
-    def __init__(self, responses: dict[type, list[Any]]) -> None:
-        self._responses = {k: list(v) for k, v in responses.items()}
+    def __init__(
+        self,
+        responses: dict[type, list[Any]] | None = None,
+        chat_responses: list[AIMessage] | None = None,
+    ) -> None:
+        self._responses = {k: list(v) for k, v in (responses or {}).items()}
+        self._chat_responses = list(chat_responses or [])
 
     def with_structured_output(self, schema: type) -> FakeStructuredLLM:
         return FakeStructuredLLM(schema, self._responses)
+
+    def bind_tools(self, _tools: Any) -> RunnableLambda:
+        def _next(_messages: Any) -> AIMessage:
+            return self._chat_responses.pop(0) if self._chat_responses else AIMessage(content="Done.")
+
+        return RunnableLambda(_next)
 
 
 @pytest.fixture

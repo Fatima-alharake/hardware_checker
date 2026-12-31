@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from fastapi.testclient import TestClient
+from langchain_core.messages import AIMessage
 
 from src.api import create_app
 from src.config import AppConfig
@@ -153,3 +154,35 @@ def test_clear_graph_endpoint() -> None:
     graph = client.get("/api/graph").json()
     assert graph["summary"]["nodes"] == 0
     assert graph["summary"]["edges"] == 0
+
+
+def test_query_endpoint_runs_agent_and_validates_config() -> None:
+    store = InMemoryGraphStore()
+    store.merge_requirement("REQ-01", "Weight <= 450g", metric="<= 450g")
+
+    no_key_client = TestClient(create_app(config=AppConfig(gemini_api_key=""), store=store))
+    assert no_key_client.post("/api/query", json={"message": "List requirements"}).status_code == 503
+    assert no_key_client.post("/api/query", json={"message": "   "}).status_code == 422
+
+    fake_llm = FakeLLM(
+        chat_responses=[
+            AIMessage(
+                content="",
+                tool_calls=[{"id": "c1", "name": "list_requirements", "args": {"active_only": True}}],
+            ),
+            AIMessage(content="There is 1 active requirement: REQ-01 (<= 450g)."),
+        ]
+    )
+    client = TestClient(create_app(config=AppConfig(gemini_api_key=""), store=store, llm=fake_llm))
+    res = client.post(
+        "/api/query",
+        json={
+            "message": "What are the active requirements?",
+            "history": [{"role": "user", "content": "Hello"}],
+        },
+    )
+    assert res.status_code == 200
+    body = res.json()
+    assert "REQ-01" in body["answer"]
+    assert body["tool_calls"] == ["list_requirements"]
+    assert body["graph_mutated"] is False

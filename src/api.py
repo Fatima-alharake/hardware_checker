@@ -5,24 +5,37 @@ from __future__ import annotations
 from contextlib import asynccontextmanager
 from dataclasses import asdict
 from pathlib import Path
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 from fastapi import FastAPI, File, HTTPException, UploadFile
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StringConstraints
 
+from src.agent import HardwareCheckerAgent
 from src.config import AppConfig
-from src.extractor import build_gemini_llm, ingest_document
+from src.extractor import ingest_document
 from src.graph_store import BaseGraphStore, create_graph_store
+from src.llm import build_gemini_llm
 from src.parsers import parse_bytes
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
+NonEmptyStr = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
 
 
 class ResolveConflictRequest(BaseModel):
-    req_a: str = Field(min_length=1, description="First requirement ID in the conflict pair.")
-    req_b: str = Field(min_length=1, description="Second requirement ID in the conflict pair.")
+    req_a: NonEmptyStr = Field(description="First requirement ID in the conflict pair.")
+    req_b: NonEmptyStr = Field(description="Second requirement ID in the conflict pair.")
+
+
+class ChatMessage(BaseModel):
+    role: Literal["user", "assistant"]
+    content: NonEmptyStr
+
+
+class QueryRequest(BaseModel):
+    message: NonEmptyStr = Field(description="User question or graph update instruction.")
+    history: list[ChatMessage] = Field(default_factory=list)
 
 
 def create_app(
@@ -37,6 +50,7 @@ def create_app(
         "store": store,
         "fallback_error": None,
         "llm": llm,
+        "agent": None,
     }
 
     def get_store() -> BaseGraphStore:
@@ -137,6 +151,17 @@ def create_app(
     def clear_graph() -> dict[str, str]:
         get_store().clear_all()
         return {"status": "cleared"}
+
+    def get_agent() -> HardwareCheckerAgent:
+        if state["agent"] is None:
+            state["agent"] = HardwareCheckerAgent(store=get_store(), llm=get_llm())
+        return state["agent"]
+
+    @app.post("/api/query")
+    def query_agent(payload: QueryRequest) -> dict[str, Any]:
+        history = [m.model_dump() for m in payload.history]
+        result = get_agent().ask(payload.message, history=history)
+        return asdict(result)
 
     return app
 
