@@ -35,6 +35,8 @@ SYSTEM_PROMPT = (
     "conflicts, stakeholders, or subsystems.\n"
     "- When the user asks to add, update, delete a requirement, or resolve a conflict, call "
     "the appropriate tool and report any newly detected conflicts or replacements.\n"
+    "- If a tool returns an error (for example, a requirement ID or conflict was not found), "
+    "clearly inform the user of the error and do not claim the action succeeded.\n"
     "- Cite exact requirement IDs (e.g. REQ-01) and keep answers concise and technical."
 )
 
@@ -111,7 +113,9 @@ class HardwareCheckerAgent:
         def add_requirement(
             statement: str,
             subsystem: str = "General",
+            subsystem_domain: str = "Hardware",
             stakeholder: str = "User",
+            stakeholder_role: str = "Engineer",
             metric: str = "",
         ) -> str:
             """Add a new requirement to the graph and check it for conflicts or replacements."""
@@ -124,12 +128,13 @@ class HardwareCheckerAgent:
                 statement=statement.strip(),
                 metric=metric.strip(),
                 subsystem=subsystem.strip() or "General",
+                subsystem_domain=subsystem_domain.strip() or "Hardware",
                 stakeholder=stakeholder.strip() or "User",
-                stakeholder_role="Engineer",
+                stakeholder_role=stakeholder_role.strip() or "Engineer",
             )
             with store.batch_session():
                 store.merge_source(CHAT_SOURCE_TITLE, "CHAT", today)
-                store.merge_subsystem(item.subsystem, domain="Hardware")
+                store.merge_subsystem(item.subsystem, domain=item.subsystem_domain)
                 store.merge_stakeholder(item.stakeholder, role=item.stakeholder_role)
                 store.merge_requirement(item.id, statement=item.statement, metric=item.metric)
                 store.link_belongs_to(item.stakeholder, item.subsystem)
@@ -166,11 +171,18 @@ class HardwareCheckerAgent:
         @tool
         def delete_requirement(req_id: str) -> str:
             """Delete a requirement from the graph by ID."""
-            return _to_json({"deleted": store.delete_requirement(req_id), "req_id": req_id})
+            deleted = store.delete_requirement(req_id)
+            if not deleted:
+                return _to_json({"deleted": False, "req_id": req_id, "error": f"Requirement '{req_id}' not found."})
+            return _to_json({"deleted": True, "req_id": req_id})
 
         @tool
         def resolve_conflict(req_id_a: str, req_id_b: str) -> str:
             """Mark the conflict between two requirement IDs as resolved."""
+            pair = {req_id_a, req_id_b}
+            exists = any({c["req_a"], c["req_b"]} == pair for c in store.get_conflicts())
+            if not exists:
+                return _to_json({"error": f"No active conflict found between '{req_id_a}' and '{req_id_b}'."})
             store.resolve_conflict(req_id_a, req_id_b)
             return _to_json({"resolved": True, "req_a": req_id_a, "req_b": req_id_b})
 

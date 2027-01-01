@@ -20,6 +20,10 @@ class ExtractedRequirement(BaseModel):
     statement: str = Field(description="Clear, self-contained requirement statement.")
     metric: str = Field(default="", description="Quantitative target or limit if present (e.g. '<= 12W', '< 450g').")
     subsystem: str = Field(default="General", description="Engineering subsystem (e.g. Power, Thermal, Mechanical, RF, Firmware, Cost).")
+    subsystem_domain: str = Field(
+        default="Hardware",
+        description="High-level domain of the subsystem (e.g. Electrical, Mechanical, Firmware, Thermal, Commercial, Compliance).",
+    )
     stakeholder: str = Field(default="Engineering", description="Person or team requesting this requirement.")
     stakeholder_role: str = Field(default="Engineer", description="Role of the stakeholder (e.g. Thermal Lead, Client PM).")
 
@@ -173,6 +177,7 @@ def extract_requirements(
                     "statement": stmt,
                     "metric": item.metric.strip(),
                     "subsystem": item.subsystem.strip() or "General",
+                    "subsystem_domain": item.subsystem_domain.strip() or "Hardware",
                     "stakeholder": item.stakeholder.strip() or "Engineering",
                     "stakeholder_role": item.stakeholder_role.strip() or "Engineer",
                 }
@@ -274,7 +279,7 @@ def ingest_document(
     with store.batch_session():
         store.merge_source(doc.title, doc.doc_type, doc.date, content=doc.content)
         for item in extracted:
-            store.merge_subsystem(item.subsystem, domain="Hardware")
+            store.merge_subsystem(item.subsystem, domain=item.subsystem_domain)
             store.merge_stakeholder(item.stakeholder, role=item.stakeholder_role)
             store.merge_requirement(item.id, statement=item.statement, metric=item.metric)
             store.link_belongs_to(item.stakeholder, item.subsystem)

@@ -1,6 +1,9 @@
 from __future__ import annotations
 
-from langchain_core.messages import AIMessage
+import json
+
+import pytest
+from langchain_core.messages import AIMessage, ToolMessage
 
 from src.agent import HardwareCheckerAgent
 from src.extractor import RelationAnalysisResult, RequirementRelation
@@ -61,8 +64,10 @@ def test_agent_add_requirement_mutates_graph_and_links_conflict() -> None:
                         "name": "add_requirement",
                         "args": {
                             "statement": "Device must operate in IP69K washdown environments.",
-                            "subsystem": "Mechanical",
-                            "stakeholder": "PM",
+                            "subsystem": "Enclosure",
+                            "subsystem_domain": "Mechanical",
+                            "stakeholder": "Sarah",
+                            "stakeholder_role": "Product Manager",
                             "metric": "IP69K",
                         },
                     }
@@ -79,6 +84,11 @@ def test_agent_add_requirement_mutates_graph_and_links_conflict() -> None:
     assert result.tool_calls == ["add_requirement"]
     assert len(store.get_requirements()) == 2
     assert len(store.get_conflicts()) == 1
+    nodes = store.get_snapshot().nodes
+    stakeholders = [n for n in nodes if n["label"] == "Stakeholder"]
+    subsystems = [n for n in nodes if n["label"] == "Subsystem"]
+    assert stakeholders == [{"key": "Stakeholder:Sarah", "label": "Stakeholder", "name": "Sarah", "role": "Product Manager"}]
+    assert subsystems == [{"key": "Subsystem:Enclosure", "label": "Subsystem", "name": "Enclosure", "domain": "Mechanical"}]
 
 
 def test_agent_resolve_and_delete_tools() -> None:
@@ -131,3 +141,41 @@ def test_agent_update_requirement_preserves_existing_metric() -> None:
     req = store.get_requirement_context("REQ-01")["requirement"]
     assert req["statement"] == "Total BOM <= 180 EUR excluding packaging"
     assert req["metric"] == "<= 180 EUR"
+
+
+@pytest.mark.parametrize(
+    ("tool_name", "tool_args", "expected_error_substr"),
+    [
+        ("update_requirement", {"req_id": "REQ-99", "new_statement": "Max 5W"}, "REQ-99"),
+        ("delete_requirement", {"req_id": "REQ-99"}, "REQ-99"),
+        ("resolve_conflict", {"req_id_a": "REQ-01", "req_id_b": "REQ-02"}, "No active conflict"),
+    ],
+)
+def test_agent_invalid_mutations_return_tool_error_and_do_not_mutate(
+    tool_name: str,
+    tool_args: dict[str, str],
+    expected_error_substr: str,
+) -> None:
+    store = InMemoryGraphStore()
+    store.merge_requirement("REQ-01", "Total BOM <= 180 EUR", metric="<= 180 EUR")
+    store.merge_requirement("REQ-02", "Weight < 450g", metric="< 450g")
+
+    llm = FakeLLM(
+        chat_responses=[
+            AIMessage(content="", tool_calls=[{"id": "c1", "name": tool_name, "args": tool_args}]),
+            AIMessage(content="Could not complete the requested change."),
+        ]
+    )
+
+    result = HardwareCheckerAgent(store=store, llm=llm).ask(f"Run {tool_name}")
+
+    assert result.graph_mutated is False
+    assert result.tool_calls == [tool_name]
+    assert [r["id"] for r in store.get_requirements()] == ["REQ-01", "REQ-02"]
+
+    # Verify the actual ToolMessage fed back to the LLM contains an error payload
+    tool_msgs = [m for m in llm.seen_messages[-1] if isinstance(m, ToolMessage)]
+    assert len(tool_msgs) == 1
+    payload = json.loads(tool_msgs[0].content)
+    assert "error" in payload
+    assert expected_error_substr in payload["error"]

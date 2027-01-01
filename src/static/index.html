@@ -36,11 +36,7 @@
     </div>
 
     <div class="flex flex-wrap items-center gap-2.5">
-      <div class="hidden md:flex items-center gap-3 h-10 px-4 rounded-full bg-white border border-blush text-xs font-medium text-eggplant/75 shadow-sm">
-        <span><b class="text-eggplant" x-text="summary.active_requirements"></b> Active Reqs</span>
-        <span class="text-blush">·</span>
-        <span><b class="text-eggplant" x-text="summary.sources"></b> Docs</span>
-        <span class="text-blush">·</span>
+      <div class="hidden md:flex items-center h-10 px-4 rounded-full bg-white border border-blush text-xs font-medium text-eggplant/75 shadow-sm">
         <span><b class="text-eggplant" x-text="summary.stakeholders"></b> Stakeholders</span>
       </div>
 
@@ -53,11 +49,6 @@
         <span class="inline-flex items-center gap-1.5" :title="health.gemini_configured ? ('Model: ' + health.gemini_model) : 'GEMINI_API_KEY not configured'">
           <span class="w-2 h-2 rounded-full" :class="health.gemini_configured ? 'bg-plum' : 'bg-rosewood'"></span>
           <span x-text="health.gemini_configured ? 'Gemini Ready' : 'No API Key'"></span>
-        </span>
-        <span class="text-blush font-normal">|</span>
-        <span class="inline-flex items-center gap-1.5" :class="summary.conflicts ? 'text-rosewood' : 'text-sage'">
-          <span class="w-2 h-2 rounded-full" :class="summary.conflicts ? 'bg-rosewood' : 'bg-sage'"></span>
-          <span x-text="summary.conflicts + (summary.conflicts === 1 ? ' Conflict' : ' Conflicts')"></span>
         </span>
       </div>
     </div>
@@ -82,7 +73,7 @@
     <!-- LEFT PANE: GRAPH -->
     <section class="min-w-0 relative bg-white dot-grid border border-blush rounded-2xl h-[680px] overflow-hidden shadow-sm">
       <div class="absolute top-3.5 left-3.5 z-10 flex flex-wrap gap-1.5">
-        <button @click="fitGraph()" class="px-3 py-1.5 rounded-full bg-plum text-white text-xs font-semibold shadow-sm hover:bg-plum/90 cursor-pointer">Overview</button>
+        <button @click="fitGraph()" class="px-3 py-1.5 rounded-full bg-plum text-white text-xs font-semibold shadow-sm hover:bg-plum/90 cursor-pointer">Fit View</button>
         <button @click="zoom(1.25)" class="btn-pill">Zoom +</button>
         <button @click="zoom(0.8)"  class="btn-pill">Zoom −</button>
         <button @click="toggleSubsystems()" x-text="showSubsystems ? 'Hide Subsystems' : 'Show Subsystems'" class="btn-pill"></button>

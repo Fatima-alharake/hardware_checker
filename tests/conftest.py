@@ -35,12 +35,14 @@ class FakeLLM:
     ) -> None:
         self._responses = {k: list(v) for k, v in (responses or {}).items()}
         self._chat_responses = list(chat_responses or [])
+        self.seen_messages: list[list[Any]] = []
 
     def with_structured_output(self, schema: type) -> FakeStructuredLLM:
         return FakeStructuredLLM(schema, self._responses)
 
     def bind_tools(self, _tools: Any) -> RunnableLambda:
-        def _next(_messages: Any) -> AIMessage:
+        def _next(messages: Any) -> AIMessage:
+            self.seen_messages.append(list(messages))
             return self._chat_responses.pop(0) if self._chat_responses else AIMessage(content="Done.")
 
         return RunnableLambda(_next)
