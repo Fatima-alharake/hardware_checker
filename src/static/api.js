@@ -26,4 +26,11 @@ window.HardwareApi = {
 
   deleteRequirement: (reqId) =>
     request(`/api/requirements/${encodeURIComponent(reqId)}`, { method: 'DELETE' }, `Failed to delete ${reqId}`),
+
+  queryAgent: (message, history = []) =>
+    request('/api/query', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ message, history }),
+    }, 'Chat query failed'),
 };

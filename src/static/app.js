@@ -40,6 +40,13 @@ window.workbench = function workbench() {
     selectedDocTitle: '',
     lastIngestion: null,
     banner: { type: 'info', text: '' },
+    chatInput: '',
+    chatSending: false,
+    chatMessages: [],
+    starterPrompts: [
+      'Summarize all active conflicts',
+      'List active requirements by subsystem',
+    ],
 
     get sources() {
       return this.rawNodes.filter(n => n.label === 'Source').sort((a, b) => (a.title || '').localeCompare(b.title || ''));
@@ -57,6 +64,7 @@ window.workbench = function workbench() {
         { id: 'docs',         label: 'Documents',    count: this.summary.sources,      cls: 'bg-blush/30 text-eggplant' },
         { id: 'conflicts',    label: 'Conflicts',    count: this.summary.conflicts,    cls: this.summary.conflicts ? 'bg-rosewood/15 text-rosewood font-bold' : 'bg-sage/20 text-sage font-bold' },
         { id: 'requirements', label: 'Requirements', count: this.summary.requirements, cls: 'bg-blush/30 text-eggplant' },
+        { id: 'chat',         label: 'Chat',         count: this.chatMessages.length,  cls: 'bg-plum/15 text-plum' },
       ];
     },
 
@@ -148,7 +156,57 @@ window.workbench = function workbench() {
         await window.HardwareApi.clearGraph();
         this.selectedNode = null;
         this.lastIngestion = null;
+        this.chatMessages = [];
       }, 'Knowledge graph cleared.', 'info');
+    },
+
+    async sendChat(preset) {
+      const text = (preset ?? this.chatInput).trim();
+      if (!text || this.chatSending) return;
+
+      const history = this.chatMessages
+        .filter(m => !m.isError)
+        .map(m => ({ role: m.role, content: m.content }));
+      this.chatMessages.push({ role: 'user', content: text });
+      if (!preset) this.chatInput = '';
+      this.chatSending = true;
+      this.scrollChat();
+
+      try {
+        const res = await window.HardwareApi.queryAgent(text, history);
+        this.chatMessages.push({
+          role: 'assistant',
+          content: res.answer || '(No response)',
+          tool_calls: res.tool_calls || [],
+          graph_mutated: Boolean(res.graph_mutated),
+        });
+        if (res.graph_mutated) {
+          await this.refreshAll();
+        }
+      } catch (err) {
+        this.chatMessages.push({
+          role: 'assistant',
+          content: `**Error:** ${err.message || 'Could not query agent.'}`,
+          tool_calls: [],
+          graph_mutated: false,
+          isError: true,
+        });
+      } finally {
+        this.chatSending = false;
+        this.scrollChat();
+      }
+    },
+
+    scrollChat() {
+      this.$nextTick(() => {
+        const el = this.$refs.chatScroll;
+        if (el) el.scrollTop = el.scrollHeight;
+      });
+    },
+
+    renderMarkdown(text) {
+      const raw = window.marked ? window.marked.parse(text || '') : (text || '');
+      return window.DOMPurify ? window.DOMPurify.sanitize(raw) : raw;
     },
 
     fitGraph() { graphView?.fit(); },

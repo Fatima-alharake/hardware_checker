@@ -17,3 +17,17 @@
 }
 .btn-pill:hover { border-color: #793C5B; color: #793C5B; }
 .btn-pill:disabled { opacity: 0.5; cursor: not-allowed; }
+
+.chat-md p { margin-bottom: 0.45rem; }
+.chat-md p:last-child { margin-bottom: 0; }
+.chat-md ul, .chat-md ol { margin: 0.35rem 0 0.45rem 1.15rem; list-style: disc; }
+.chat-md ol { list-style: decimal; }
+.chat-md li { margin-bottom: 0.2rem; }
+.chat-md code {
+  background: rgba(121, 60, 91, 0.1);
+  color: #793C5B;
+  padding: 0.08rem 0.3rem;
+  border-radius: 0.25rem;
+  font-size: 0.72rem;
+}
+.chat-md strong { font-weight: 700; color: #38303B; }

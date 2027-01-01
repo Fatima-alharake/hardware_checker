@@ -19,6 +19,8 @@
   </script>
   <link rel="stylesheet" href="/static/styles.css" />
   <script src="https://unpkg.com/vis-network/standalone/umd/vis-network.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/marked@15/marked.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/dompurify@3/dist/purify.min.js"></script>
   <script src="/static/api.js"></script>
   <script src="/static/graph.js"></script>
   <script src="/static/app.js"></script>
@@ -283,6 +285,69 @@
             <template x-if="req.metric"><div class="text-[11px] font-medium text-plum" x-text="'Metric: ' + req.metric"></div></template>
           </div>
         </template>
+      </div>
+
+      <!-- TAB 4: CHAT -->
+      <div x-cloak x-show="tab==='chat'" class="flex-1 flex flex-col min-h-0">
+        <div x-ref="chatScroll" class="flex-1 overflow-y-auto p-4 space-y-3">
+          <template x-if="chatMessages.length === 0">
+            <div class="h-full flex flex-col items-center justify-center text-center px-4 gap-3">
+              <div>
+                <div class="font-bold text-sm text-eggplant mb-1">Ask the Knowledge Graph</div>
+                <p class="text-xs text-eggplant/65 max-w-xs">Query active requirements, investigate conflicts, check margins, or add/update requirements directly.</p>
+              </div>
+              <div class="flex flex-wrap justify-center gap-1.5 max-w-sm">
+                <template x-for="prompt in starterPrompts" :key="prompt">
+                  <button @click="sendChat(prompt)" :disabled="chatSending"
+                    class="px-3 py-1.5 rounded-full text-[11.5px] font-medium bg-alabaster border border-blush hover:border-plum hover:text-plum transition cursor-pointer disabled:opacity-50"
+                    x-text="prompt"></button>
+                </template>
+              </div>
+            </div>
+          </template>
+
+          <template x-for="(msg, idx) in chatMessages" :key="idx">
+            <div class="flex flex-col" :class="msg.role === 'user' ? 'items-end' : 'items-start'">
+              <div class="max-w-[88%] rounded-2xl px-3.5 py-2.5 text-[12.5px] leading-relaxed shadow-xs"
+                :class="msg.role === 'user' ? 'bg-plum text-white rounded-br-sm' : 'bg-alabaster border border-blush/80 text-eggplant rounded-bl-sm'">
+                <template x-if="msg.role === 'user'">
+                  <div class="whitespace-pre-wrap" x-text="msg.content"></div>
+                </template>
+                <template x-if="msg.role === 'assistant'">
+                  <div class="chat-md" x-html="renderMarkdown(msg.content)"></div>
+                </template>
+              </div>
+              <template x-if="msg.role === 'assistant' && ((msg.tool_calls && msg.tool_calls.length) || msg.graph_mutated)">
+                <div class="flex flex-wrap items-center gap-1 mt-1 px-1">
+                  <template x-for="(tname, ti) in (msg.tool_calls || [])" :key="ti">
+                    <span class="px-1.5 py-0.5 rounded bg-blush/25 text-eggplant/70 text-[10px] font-mono" x-text="tname"></span>
+                  </template>
+                  <span x-show="msg.graph_mutated" class="px-1.5 py-0.5 rounded bg-sage/20 text-sage text-[10px] font-semibold">Graph Updated</span>
+                </div>
+              </template>
+            </div>
+          </template>
+
+          <div x-show="chatSending" class="flex items-center gap-2 text-xs text-plum font-medium px-1">
+            <span class="w-3.5 h-3.5 border-2 border-plum border-t-transparent rounded-full animate-spin"></span>
+            <span>Querying knowledge graph…</span>
+          </div>
+        </div>
+
+        <form @submit.prevent="sendChat()" class="p-3 border-t border-blush/60 bg-alabaster/50 flex items-center gap-2">
+          <input type="text" x-model="chatInput" :disabled="chatSending"
+            placeholder="Ask about conflicts, margins, or add a requirement…"
+            class="flex-1 h-9 px-3.5 rounded-full border border-blush bg-white text-xs focus:outline-none focus:border-plum focus:ring-2 focus:ring-plum/20 disabled:opacity-60" />
+          <button type="submit" :disabled="chatSending || !chatInput.trim()"
+            class="h-9 px-4 rounded-full bg-plum text-white text-xs font-semibold hover:bg-plum/90 transition cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed">
+            Send
+          </button>
+          <button type="button" x-show="chatMessages.length > 0" @click="chatMessages = []" :disabled="chatSending"
+            title="Clear chat"
+            class="h-9 px-3 rounded-full border border-blush bg-white text-xs font-semibold text-eggplant/70 hover:border-rosewood hover:text-rosewood transition cursor-pointer disabled:opacity-45">
+            Clear
+          </button>
+        </form>
       </div>
     </section>
   </main>
